@@ -5,6 +5,7 @@
 
 mod bar;
 mod theme;
+mod update;
 
 use std::cell::RefCell;
 use windows::core::w;
@@ -25,7 +26,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 const W: i32 = 560;
-const H: i32 = 520;
+const H: i32 = 550;
 
 const BG: u32 = 0x0014_141A;
 const CARD: u32 = 0x0020_2029;
@@ -40,6 +41,7 @@ struct Ui {
     bar_tint: u32,
     bar_opacity: u8,
     bar_radius: i32,
+    update: Option<update::Release>,
 }
 
 thread_local! {
@@ -127,6 +129,7 @@ unsafe fn paint(hwnd: HWND) {
 
     let st = UI.with(|u| u.borrow().as_ref().map(|u| (u.state.app_light, u.state.system_light, u.state.transparency, u.state.accent, u.status.clone(), u.bar_on, u.bar_radius)));
     let Some((app_light, system_light, transparency, accent, status, bar_on, bar_radius)) = st else { let _ = EndPaint(hwnd, &ps); return };
+    let has_update = UI.with(|u| u.borrow().as_ref().map(|u| u.update.is_some()).unwrap_or(false));
 
     row(hdc, 96, "تطبيقات ويندوز", "فاتح", "داكن", if app_light { 0 } else { 1 });
     row(hdc, 148, "وضع النظام", "فاتح", "داكن", if system_light { 0 } else { 1 });
@@ -161,7 +164,15 @@ unsafe fn paint(hwnd: HWND) {
         }
     }
 
-    let mut sr = RECT { left: 30, top: 456, right: W - 30, bottom: 484 };
+    let label = if has_update { "نزّل وثبّت" } else { "تحقّق" };
+    let ur = RECT { left: 30, top: 448, right: 30 + 110, bottom: 482 };
+    pill(hdc, &ur, if has_update { 0x003A_3A4A } else { CARD });
+    let mut ut = ur;
+    text(hdc, label, &mut ut, 16, has_update, if has_update { ACCENT_ON } else { SOFT }, true);
+    let mut ul = RECT { left: 30, top: 448, right: W - 30, bottom: 482 };
+    text(hdc, "التحديث", &mut ul, 18, false, TEXT, false);
+
+    let mut sr = RECT { left: 30, top: 492, right: W - 30, bottom: 520 };
     text(hdc, &status, &mut sr, 15, false, SOFT, false);
     let _ = EndPaint(hwnd, &ps);
 }
@@ -269,6 +280,32 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     let _ = InvalidateRect(Some(hwnd), None, true);
                 }
             }
+            if x >= 30 && x < 140 && y >= 448 && y < 482 {
+                let found = UI.with(|u| u.borrow().as_ref().and_then(|ui| ui.update.as_ref().map(|r| (r.version.clone(), r.url.clone(), r.sha512.clone(), r.size))));
+                match found {
+                    Some((version, url, sha512, size)) => {
+                        let rel = update::Release { version, url, sha512, size };
+                        let msg = match update::install(&rel) {
+                            Ok(m) => m,
+                            Err(e) => e,
+                        };
+                        UI.with(|u| { if let Some(ui) = u.borrow_mut().as_mut() { ui.status = msg; } });
+                    }
+                    None => {
+                        let msg = match update::check() {
+                            Ok(Some(rel)) => {
+                                let v = rel.version.clone();
+                                UI.with(|u| { if let Some(ui) = u.borrow_mut().as_mut() { ui.update = Some(rel); } });
+                                format!("فيه نسخة {v}. اضغط "نزّل وثبّت".")
+                            }
+                            Ok(None) => format!("إنت على آخر نسخة ({}).", update::current()),
+                            Err(e) => e,
+                        };
+                        UI.with(|u| { if let Some(ui) = u.borrow_mut().as_mut() { ui.status = msg; } });
+                    }
+                }
+                let _ = InvalidateRect(Some(hwnd), None, true);
+            }
             for (i, r) in swatch_rects().iter().enumerate() {
                 if x >= r.left - 4 && x < r.right + 4 && y >= r.top - 4 && y < r.bottom + 4 {
                     apply(hwnd, 3, Some(SWATCHES[i].0));
@@ -297,6 +334,7 @@ fn main() {
         bar_tint: 0x1E1E24,
         bar_opacity: 0xC0,
         bar_radius: 0,
+        update: None,
     }));
 
     unsafe {

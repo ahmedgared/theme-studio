@@ -3,13 +3,13 @@
 // exactly as it was. The overlay follows the taskbar: it re-reads Shell_TrayWnd's rect and
 // re-attaches when Explorer restarts.
 use std::ffi::c_void;
-use windows::core::{w, HSTRING, PCWSTR};
+use windows::core::{w, HSTRING};
 use windows::Win32::Foundation::{HWND, RECT};
-use windows::Win32::Graphics::Gdi::CreateRoundRectRgn;
+use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, FindWindowW, GetWindowRect, IsWindow, IsWindowVisible,
-    SetWindowPos, SetWindowRgn, ShowWindow, HWND_TOPMOST, SWP_NOACTIVATE, SW_HIDE, SW_SHOWNOACTIVATE,
+    SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_NOACTIVATE, SW_HIDE, SW_SHOWNOACTIVATE,
     WINDOW_EX_STYLE, WS_POPUP,
 };
 
@@ -37,7 +37,7 @@ type SetWca = unsafe extern "system" fn(HWND, *mut WindowCompositionAttributeDat
 fn set_wca() -> Option<SetWca> {
     unsafe {
         let user32 = LoadLibraryW(&HSTRING::from("user32.dll")).ok()?;
-        let f = GetProcAddress(user32, PCWSTR(w!("SetWindowCompositionAttribute").as_ptr()))?;
+        let f = GetProcAddress(user32, windows::core::s!("SetWindowCompositionAttribute"))?;
         Some(std::mem::transmute::<unsafe extern "system" fn() -> isize, SetWca>(f))
     }
 }
@@ -45,7 +45,7 @@ fn set_wca() -> Option<SetWca> {
 /// The real taskbar, when it is there and horizontal.
 pub fn taskbar_rect() -> Option<RECT> {
     unsafe {
-        let tray = FindWindowW(&HSTRING::from("Shell_TrayWnd"), PCWSTR::null()).ok()?;
+        let tray = FindWindowW(&HSTRING::from("Shell_TrayWnd"), windows::core::PCWSTR::null()).ok()?;
         if !IsWindowVisible(tray).as_bool() {
             return None;
         }
