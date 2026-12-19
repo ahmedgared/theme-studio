@@ -142,7 +142,15 @@ pub fn shared_path() -> std::path::PathBuf {
     std::path::PathBuf::from(base).join("ThemeStudio").join("theme.json")
 }
 
+pub fn write_shared_named(s: &State, theme: &str) -> Result<(), String> {
+    write_shared_inner(s, Some(theme))
+}
+
 pub fn write_shared(s: &State) -> Result<(), String> {
+    write_shared_inner(s, None)
+}
+
+fn write_shared_inner(s: &State, theme: Option<&str>) -> Result<(), String> {
     let p = shared_path();
     if let Some(dir) = p.parent() {
         let _ = std::fs::create_dir_all(dir);
@@ -152,6 +160,7 @@ pub fn write_shared(s: &State) -> Result<(), String> {
         "systemLight": s.system_light,
         "transparency": s.transparency,
         "accent": format!("#{:06X}", s.accent),
+        "islandTheme": theme.unwrap_or(""),
         "updatedBy": "theme-studio",
     });
     std::fs::write(&p, serde_json::to_vec_pretty(&json).unwrap_or_default())

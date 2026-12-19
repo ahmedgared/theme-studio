@@ -26,7 +26,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 const W: i32 = 560;
-const H: i32 = 550;
+const H: i32 = 590;
 
 const BG: u32 = 0x0014_141A;
 const CARD: u32 = 0x0020_2029;
@@ -41,6 +41,7 @@ struct Ui {
     bar_tint: u32,
     bar_opacity: u8,
     bar_radius: i32,
+    frieze: bool,
     update: Option<update::Release>,
 }
 
@@ -111,7 +112,7 @@ fn swatch_rects() -> [RECT; 6] {
     let mut out = [RECT::default(); 6];
     for (i, r) in out.iter_mut().enumerate() {
         let x = 30 + i as i32 * 58;
-        *r = RECT { left: x, top: 400, right: x + 48, bottom: 444 };
+        *r = RECT { left: x, top: 436, right: x + 48, bottom: 480 };
     }
     out
 }
@@ -131,17 +132,23 @@ unsafe fn paint(hwnd: HWND) {
     let Some((app_light, system_light, transparency, accent, status, bar_on, bar_radius)) = st else { let _ = EndPaint(hwnd, &ps); return };
     let has_update = UI.with(|u| u.borrow().as_ref().map(|u| u.update.is_some()).unwrap_or(false));
 
-    row(hdc, 96, "تطبيقات ويندوز", "فاتح", "داكن", if app_light { 0 } else { 1 });
-    row(hdc, 148, "وضع النظام", "فاتح", "داكن", if system_light { 0 } else { 1 });
-    row(hdc, 200, "الشفافية", "مفعّلة", "متوقفة", if transparency { 0 } else { 1 });
+    let frieze_on = UI.with(|u| u.borrow().as_ref().map(|u| u.frieze).unwrap_or(false));
+    let pr = RECT { left: 30, top: 84, right: W - 30, bottom: 122 };
+    pill(hdc, &pr, if frieze_on { 0x0040_3018 } else { CARD });
+    let mut pt = pr;
+    text(hdc, "فرعوني ملكي — شريط ولون وثيم واحد", &mut pt, 17, frieze_on, if frieze_on { 0x00F0_D8A0 } else { SOFT }, true);
 
-    row(hdc, 252, "شكل شريط المهام", "مفعّل", "متوقّف", if bar_on { 0 } else { 1 });
+    row(hdc, 132, "تطبيقات ويندوز", "فاتح", "داكن", if app_light { 0 } else { 1 });
+    row(hdc, 184, "وضع النظام", "فاتح", "داكن", if system_light { 0 } else { 1 });
+    row(hdc, 236, "الشفافية", "مفعّلة", "متوقفة", if transparency { 0 } else { 1 });
 
-    let mut sl = RECT { left: 30, top: 292, right: W - 30, bottom: 320 };
+    row(hdc, 288, "شكل شريط المهام", "مفعّل", "متوقّف", if bar_on { 0 } else { 1 });
+
+    let mut sl = RECT { left: 30, top: 328, right: W - 30, bottom: 356 };
     text(hdc, "استدارة الشريط", &mut sl, 17, false, TEXT, false);
     for (i, rad) in [0, 12, 22, 32].iter().enumerate() {
         let x = 30 + i as i32 * 62;
-        let r = RECT { left: x, top: 288, right: x + 52, bottom: 324 };
+        let r = RECT { left: x, top: 324, right: x + 52, bottom: 360 };
         let on = *rad == bar_radius;
         pill(hdc, &r, if on { 0x003A_3A4A } else { CARD });
         let mut tr = r;
@@ -149,10 +156,10 @@ unsafe fn paint(hwnd: HWND) {
         text(hdc, &label, &mut tr, 15, on, if on { ACCENT_ON } else { SOFT }, true);
     }
 
-    let mut nr = RECT { left: 30, top: 332, right: W - 30, bottom: 356 };
+    let mut nr = RECT { left: 30, top: 368, right: W - 30, bottom: 392 };
     text(hdc, "العائم والأحجام وتوسيط الأيقونات بيد Explorer؛ التطبيق مش بيعدّل Explorer.", &mut nr, 13, false, SOFT, false);
 
-    let mut lr = RECT { left: 30, top: 362, right: W - 30, bottom: 396 };
+    let mut lr = RECT { left: 30, top: 398, right: W - 30, bottom: 432 };
     text(hdc, "لون التمييز", &mut lr, 20, false, TEXT, false);
     for (i, (c, _)) in SWATCHES.iter().enumerate() {
         let r = swatch_rects()[i];
@@ -165,14 +172,14 @@ unsafe fn paint(hwnd: HWND) {
     }
 
     let label = if has_update { "نزّل وثبّت" } else { "تحقّق" };
-    let ur = RECT { left: 30, top: 448, right: 30 + 110, bottom: 482 };
+    let ur = RECT { left: 30, top: 484, right: 30 + 110, bottom: 518 };
     pill(hdc, &ur, if has_update { 0x003A_3A4A } else { CARD });
     let mut ut = ur;
     text(hdc, label, &mut ut, 16, has_update, if has_update { ACCENT_ON } else { SOFT }, true);
-    let mut ul = RECT { left: 30, top: 448, right: W - 30, bottom: 482 };
+    let mut ul = RECT { left: 30, top: 484, right: W - 30, bottom: 518 };
     text(hdc, "التحديث", &mut ul, 18, false, TEXT, false);
 
-    let mut sr = RECT { left: 30, top: 492, right: W - 30, bottom: 520 };
+    let mut sr = RECT { left: 30, top: 528, right: W - 30, bottom: 556 };
     text(hdc, &status, &mut sr, 15, false, SOFT, false);
     let _ = EndPaint(hwnd, &ps);
 }
@@ -215,14 +222,34 @@ fn apply(hwnd: HWND, which: u8, arg: Option<u32>) {
     unsafe { let _ = InvalidateRect(Some(hwnd), None, true); }
 }
 
+/// فرعوني ملكي: one preset that sets the bar, the Windows colours and the shared theme together.
+fn apply_preset() {
+    let _ = theme::set_app_light(false);
+    let _ = theme::set_system_light(false);
+    let _ = theme::set_transparency(true);
+    let _ = theme::set_accent(0xE2BC62);
+    UI.with(|u| {
+        if let Some(ui) = u.borrow_mut().as_mut() {
+            ui.state = theme::read();
+            ui.bar_on = true;
+            ui.frieze = true;
+            ui.bar_tint = 0x1A1208;
+            ui.bar_opacity = 0xD0;
+            ui.bar_radius = 0;
+            let _ = theme::write_shared_named(&ui.state, "pharaoh-royal");
+            ui.status = "فرعوني ملكي: الشريط واللون والثيم اتظبطوا مع بعض.".to_string();
+        }
+    });
+}
+
 /// Put our surface on the taskbar, or take it off. Called on every change and every two seconds:
 /// the taskbar moves, changes height, and Explorer restarts, and the surface must follow or go.
 fn place_bar() {
-    let (on, tint, opacity, radius) = UI.with(|u| {
+    let (on, tint, opacity, radius, frieze) = UI.with(|u| {
         let b = u.borrow();
         match b.as_ref() {
-            Some(ui) => (ui.bar_on, ui.bar_tint, ui.bar_opacity, ui.bar_radius),
-            None => (false, 0, 0, 0),
+            Some(ui) => (ui.bar_on, ui.bar_tint, ui.bar_opacity, ui.bar_radius, ui.frieze),
+            None => (false, 0, 0, 0, false),
         }
     });
     if !on {
@@ -245,6 +272,7 @@ fn place_bar() {
         }
         if let Some(ov) = slot.as_mut() {
             let acrylic = ov.attach(rect, tint, opacity, radius);
+            ov.set_frieze(frieze);
             UI.with(|u| {
                 if let Some(ui) = u.borrow_mut().as_mut() {
                     ui.status = if acrylic {
@@ -265,7 +293,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_LBUTTONDOWN => {
             let x = (lp.0 & 0xFFFF) as i16 as i32;
             let y = ((lp.0 >> 16) & 0xFFFF) as i16 as i32;
-            for (row_i, y0) in [96, 148, 200, 252].iter().enumerate() {
+            for (row_i, y0) in [132, 184, 236, 288].iter().enumerate() {
                 if y >= *y0 && y < *y0 + 34 {
                     let w = 92;
                     if x >= 30 && x < 30 + w { apply(hwnd, row_i as u8, Some(1)); }
@@ -274,13 +302,18 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             for (i, rad) in [0, 12, 22, 32].iter().enumerate() {
                 let x0 = 30 + i as i32 * 62;
-                if x >= x0 && x < x0 + 52 && y >= 288 && y < 324 {
+                if x >= x0 && x < x0 + 52 && y >= 324 && y < 360 {
                     UI.with(|u| { if let Some(ui) = u.borrow_mut().as_mut() { ui.bar_radius = *rad; } });
                     place_bar();
                     let _ = InvalidateRect(Some(hwnd), None, true);
                 }
             }
-            if x >= 30 && x < 140 && y >= 448 && y < 482 {
+            if x >= 30 && x < W - 30 && y >= 84 && y < 122 {
+                apply_preset();
+                place_bar();
+                let _ = InvalidateRect(Some(hwnd), None, true);
+            }
+            if x >= 30 && x < 140 && y >= 484 && y < 518 {
                 let found = UI.with(|u| u.borrow().as_ref().and_then(|ui| ui.update.as_ref().map(|r| (r.version.clone(), r.url.clone(), r.sha512.clone(), r.size))));
                 match found {
                     Some((version, url, sha512, size)) => {
@@ -334,6 +367,7 @@ fn main() {
         bar_tint: 0x1E1E24,
         bar_opacity: 0xC0,
         bar_radius: 0,
+        frieze: false,
         update: None,
     }));
 

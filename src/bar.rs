@@ -5,13 +5,74 @@
 use std::ffi::c_void;
 use windows::core::{w, HSTRING};
 use windows::Win32::Foundation::{HWND, RECT};
-use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
-use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
-use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, FindWindowW, GetWindowRect, IsWindow, IsWindowVisible,
-    SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_NOACTIVATE, SW_HIDE, SW_SHOWNOACTIVATE,
-    WINDOW_EX_STYLE, WS_POPUP,
+use windows::Win32::Graphics::Gdi::{
+    BeginPaint, CreateRoundRectRgn, EndPaint, SetWindowRgn, StretchDIBits, BITMAPINFO,
+    BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, SRCCOPY,
 };
+use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
+use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, DestroyWindow, FindWindowW, GetWindowRect, InvalidateRect,
+    IsWindow, IsWindowVisible, RegisterClassW, SetWindowPos, ShowWindow, UpdateWindow, HWND_TOPMOST,
+    SWP_NOACTIVATE, SW_HIDE, SW_SHOWNOACTIVATE, WINDOW_EX_STYLE, WM_ERASEBKGND, WM_PAINT, WNDCLASSW,
+    WS_POPUP,
+};
+
+/// The pharaonic frieze: a 432x48 tile of ankh, eye of Horus, lotus, djed, sun disc and water,
+/// drawn once and embedded as raw BGRA so the app needs no image decoder at runtime.
+const TILE_W: i32 = 432;
+const TILE_H: i32 = 48;
+static TILE: &[u8] = include_bytes!("../assets/pharaoh-tile.bgra");
+static mut SHOW_TILE: bool = false;
+
+unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match msg {
+        WM_PAINT => {
+            let mut ps = windows::Win32::Graphics::Gdi::PAINTSTRUCT::default();
+            let hdc = BeginPaint(hwnd, &mut ps);
+            if SHOW_TILE {
+                let mut r = RECT::default();
+                let _ = GetWindowRect(hwnd, &mut r);
+                let (w, h) = (r.right - r.left, r.bottom - r.top);
+                if h > 0 && w > 0 {
+                    let mut bi = BITMAPINFO::default();
+                    bi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+                    bi.bmiHeader.biWidth = TILE_W;
+                    bi.bmiHeader.biHeight = -TILE_H;
+                    bi.bmiHeader.biPlanes = 1;
+                    bi.bmiHeader.biBitCount = 32;
+                    bi.bmiHeader.biCompression = BI_RGB.0;
+                    let mut x = 0;
+                    while x < w {
+                        let _ = StretchDIBits(
+                            hdc, x, 0, TILE_W, h, 0, 0, TILE_W, TILE_H,
+                            Some(TILE.as_ptr() as *const c_void), &bi, DIB_RGB_COLORS, SRCCOPY,
+                        );
+                        x += TILE_W;
+                    }
+                }
+            }
+            let _ = EndPaint(hwnd, &ps);
+            LRESULT(0)
+        }
+        WM_ERASEBKGND => LRESULT(1),
+        _ => DefWindowProcW(hwnd, msg, wp, lp),
+    }
+}
+
+fn register_class(inst: windows::Win32::Foundation::HINSTANCE) {
+    use std::sync::Once;
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| unsafe {
+        let cls = WNDCLASSW {
+            lpfnWndProc: Some(bar_proc),
+            hInstance: inst,
+            lpszClassName: w!("ThemeStudioBar"),
+            ..Default::default()
+        };
+        RegisterClassW(&cls);
+    });
+}
 
 #[repr(C)]
 struct AccentPolicy {
@@ -68,6 +129,7 @@ impl Overlay {
     pub fn create() -> Option<Overlay> {
         unsafe {
             let inst = GetModuleHandleW(None).ok()?;
+            register_class(inst.into());
             let hwnd = CreateWindowExW(
                 WINDOW_EX_STYLE(0x00000020 | 0x00000008 | 0x08000000), // TOOLWINDOW | TOPMOST | NOACTIVATE
                 w!("ThemeStudioBar"),
@@ -82,6 +144,15 @@ impl Overlay {
     }
 
     /// Place the surface over the taskbar, tinted, rounded, and blurred if Windows allows it.
+    /// (0.3.0) the pharaonic preset draws the frieze instead of a plain tint.
+    pub fn set_frieze(&mut self, on: bool) {
+        unsafe {
+            SHOW_TILE = on;
+            let _ = InvalidateRect(Some(self.hwnd), None, true);
+            let _ = UpdateWindow(self.hwnd);
+        }
+    }
+
     pub fn attach(&mut self, r: RECT, tint: u32, opacity: u8, radius: i32) -> bool {
         unsafe {
             let w = r.right - r.left;
@@ -109,6 +180,8 @@ impl Overlay {
             }
             self.acrylic = acrylic;
             let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+            let _ = InvalidateRect(Some(self.hwnd), None, true);
+            let _ = UpdateWindow(self.hwnd);
             acrylic
         }
     }
