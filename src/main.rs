@@ -296,7 +296,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                             Ok(Some(rel)) => {
                                 let v = rel.version.clone();
                                 UI.with(|u| { if let Some(ui) = u.borrow_mut().as_mut() { ui.update = Some(rel); } });
-                                format!("فيه نسخة {v}. اضغط "نزّل وثبّت".")
+                                format!("فيه نسخة {v}. اضغط زر التنزيل والتثبيت.")
                             }
                             Ok(None) => format!("إنت على آخر نسخة ({}).", update::current()),
                             Err(e) => e,
