@@ -1,0 +1,53 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows build
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build the app
+        run: cargo build --release
+
+      - name: Keep the app
+        uses: actions/upload-artifact@v4
+        with:
+          name: theme-studio-exe
+          path: target/release/theme-studio.exe
+          if-no-files-found: error
+
+      - name: Installer tooling
+        run: choco install nsis -y --no-progress
+
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          New-Item -ItemType Directory -Force target\dist | Out-Null
+          $mk = @("${env:ProgramFiles(x86)}\NSIS\makensis.exe", "$env:ProgramFiles\NSIS\makensis.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $mk) { throw 'NSIS not found' }
+          & $mk /V2 "/DVERSION=$v" "/DEXE=$PWD\target\release\theme-studio.exe" "/DOUT=$PWD\target\dist\Theme-Studio-Setup-$v.exe" installer\theme-studio.nsi
+          if ($LASTEXITCODE) { throw 'makensis failed' }
+
+      - name: Keep the installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: theme-studio-setup
+          path: target/dist/*.exe
+          if-no-files-found: error
