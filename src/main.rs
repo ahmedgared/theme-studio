@@ -4,6 +4,7 @@
 #![windows_subsystem = "windows"]
 
 mod bar;
+mod uia;
 mod theme;
 mod update;
 
@@ -273,6 +274,18 @@ fn place_bar() {
         if let Some(ov) = slot.as_mut() {
             let acrylic = ov.attach(rect, tint, opacity, radius);
             ov.set_frieze(frieze);
+            if frieze {
+                let why = match bar::last_path() {
+                    1 => "فرعوني ملكي: النقوش بتسيب مكان زراير شريط المهام والساعة (من ويندوز).",
+                    2 => "فرعوني ملكي: النقوش بتسيب مكان زراير شريط المهام (من نوافذ الشريط).",
+                    _ => "فرعوني ملكي: الشريط محجوز على الطرفين، والنقوش في النص بس.",
+                };
+                UI.with(|u| {
+                    if let Some(ui) = u.borrow_mut().as_mut() {
+                        ui.status = why.to_string();
+                    }
+                });
+            }
             UI.with(|u| {
                 if let Some(ui) = u.borrow_mut().as_mut() {
                     ui.status = if acrylic {

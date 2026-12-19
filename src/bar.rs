@@ -90,6 +90,15 @@ const LINE_A: u32 = 0xFF;
 // (0.4.0) nothing is painted under a button: the taskbar's own children (icon buttons, the clock
 // block, Start) are enumerated and their rects are left clear, so a glyph is either whole or absent.
 const CHILD_MARGIN: i32 = 5;
+const RESERVE_LEFT: i32 = 210;   // 0.4.1 fallback: Start and task view
+const RESERVE_RIGHT: i32 = 170;  // 0.4.1 fallback: clock and tray
+
+/// Which source the clear zones came from: 1 UI Automation, 2 child windows, 3 reserved ends.
+static PATH: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+pub fn last_path() -> u8 {
+    PATH.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 #[link(name = "user32")]
 extern "system" {
@@ -159,15 +168,32 @@ unsafe fn paint_layered(hwnd: HWND) -> bool {
         return false;
     }
     let (r0_left, r0_top) = (r.left, r.top);
-    // the taskbar's own children, in bar-local coordinates
-    CHILD_RECTS = Vec::new();
-    if let Ok(bar) = FindWindowW(w!("Shell_TrayWnd"), windows::core::PCWSTR::null()) {
-        EnumChildWindows(bar.0 as isize, Some(enum_child), 0);
+    // Where the buttons are, in order of preference: UI Automation (the Windows 11 taskbar is
+    // XAML and reports no child windows), then classic child HWNDs, then the reserved ends.
+    let mut screen_rects = crate::uia::rects();
+    let mut path = 1u8;
+    if screen_rects.len() < 3 {
+        CHILD_RECTS = Vec::new();
+        if let Ok(bar) = FindWindowW(w!("Shell_TrayWnd"), windows::core::PCWSTR::null()) {
+            EnumChildWindows(bar.0 as isize, Some(enum_child), 0);
+        }
+        screen_rects = CHILD_RECTS.clone();
+        path = 2;
     }
-    let kids: Vec<(i32, i32, i32, i32)> = CHILD_RECTS.iter().map(|&(l, t, r, b)| (l - r0_left, t - r0_top, r - r0_left, b - r0_top)).collect();
+    if screen_rects.len() < 3 {
+        path = 3;
+    }
+    PATH.store(path, std::sync::atomic::Ordering::Relaxed);
+    let kids: Vec<(i32, i32, i32, i32)> =
+        screen_rects.iter().map(|&(l, t, r, b)| (l - r0_left, t - r0_top, r - r0_left, b - r0_top)).collect();
     let (line_rows, slots) = tile_shape();
     // a column is clear when no button is over it
-    let clear_col: Vec<bool> = (0..w).map(|x| !kids.iter().any(|&(l, _, r, _)| x >= l && x < r)).collect();
+    let clear_col: Vec<bool> = if path == 3 {
+        // nothing to ask Windows: the ornament keeps to the middle stretch
+        (0..w).map(|x| x >= RESERVE_LEFT && x < w - RESERVE_RIGHT).collect()
+    } else {
+        (0..w).map(|x| !kids.iter().any(|&(l, _, r, _)| x >= l && x < r)).collect()
+    };
     // a glyph slot is painted whole or not at all
     let mut slot_ok = vec![false; w as usize];
     let mut x0 = 0;
