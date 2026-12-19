@@ -60,6 +60,92 @@ unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
     }
 }
 
+
+// --- per-pixel alpha surface -------------------------------------------------
+// The taskbar's clock, icons and Start button are drawn by Windows *under* our window, so an
+// opaque surface would hide them. Declared directly against user32/gdi32 so the exact crate
+// version's type shapes cannot get in the way of getting this right.
+#[link(name = "user32")]
+extern "system" {
+    fn UpdateLayeredWindow(hwnd: isize, hdcdst: isize, pptdst: *const i32, psize: *const i32,
+                           hdcsrc: isize, pptsrc: *const i32, crkey: u32, pblend: *const u8,
+                           dwflags: u32) -> i32;
+    fn GetDC(hwnd: isize) -> isize;
+    fn ReleaseDC(hwnd: isize, hdc: isize) -> i32;
+}
+
+#[link(name = "gdi32")]
+extern "system" {
+    fn CreateCompatibleDC(hdc: isize) -> isize;
+    fn CreateDIBSection(hdc: isize, pbmi: *const u32, usage: u32, ppv: *mut *mut c_void,
+                        hsec: isize, off: u32) -> isize;
+    fn SelectObject(hdc: isize, o: isize) -> isize;
+    fn DeleteObject(o: isize) -> i32;
+    fn DeleteDC(hdc: isize) -> i32;
+}
+
+const GROUND_A: u32 = 0x58;   // the dark ground stays see-through so the clock reads
+const GLYPH_A: u32 = 0xEE;
+const LINE_A: u32 = 0xFF;
+const RESERVE_LEFT: i32 = 210;   // Start / task view
+const RESERVE_RIGHT: i32 = 170;  // clock and tray
+
+unsafe fn paint_layered(hwnd: HWND) -> bool {
+    let mut r = RECT::default();
+    if GetWindowRect(hwnd, &mut r).is_err() {
+        return false;
+    }
+    let (w, h) = (r.right - r.left, r.bottom - r.top);
+    if w <= 0 || h <= 0 {
+        return false;
+    }
+    let mut buf: Vec<u32> = vec![0; (w * h) as usize];
+    for y in 0..h {
+        let ty = (y * TILE_H / h).clamp(0, TILE_H - 1);
+        for x in 0..w {
+            let tx = x % TILE_W;
+            let i = ((ty * TILE_W + tx) * 4) as usize;
+            let (b, g, rr) = (TILE[i] as u32, TILE[i + 1] as u32, TILE[i + 2] as u32);
+            let reserved = x < RESERVE_LEFT || x >= w - RESERVE_RIGHT;
+            let glyph = !reserved && rr > 110 && g > 80;
+            let line = glyph && rr > 190 && g > 150;
+            let a = if line { LINE_A } else if glyph { GLYPH_A } else { GROUND_A };
+            let pm = |c: u32| ((c * a / 255) & 0xFF) << 16 | ((g * a / 255) & 0xFF) << 8 | ((b * a / 255) & 0xFF);
+            // BGRA, premultiplied, AC_SRC_ALPHA
+            let px = (a << 24) | pm(rr);
+            buf[(y * w + x) as usize] = px;
+        }
+    }
+
+    let screen = GetDC(0);
+    let mem = CreateCompatibleDC(screen);
+    let mut hdr: [u32; 10] = [40, w as u32, (-h) as u32, 1 | (32 << 16), 0, 0, 0, 0, 0, 0];
+    let mut bits: *mut c_void = std::ptr::null_mut();
+    let dib = CreateDIBSection(mem, hdr.as_ptr(), 0, &mut bits, 0, 0);
+    if dib == 0 || bits.is_null() {
+        DeleteDC(mem);
+        ReleaseDC(0, screen);
+        return false;
+    }
+    std::ptr::copy_nonoverlapping(buf.as_ptr(), bits as *mut u32, buf.len());
+    let old = SelectObject(mem, dib);
+
+    let dst: [i32; 2] = [r.left, r.top];
+    let size: [i32; 2] = [w, h];
+    let src: [i32; 2] = [0, 0];
+    let blend: [u8; 4] = [0, 0, 255, 1]; // AC_SRC_OVER, alpha 255, AC_SRC_ALPHA
+    let ok = UpdateLayeredWindow(
+        hwnd.0 as isize, screen, dst.as_ptr(), size.as_ptr(), mem, src.as_ptr(), 0,
+        blend.as_ptr(), 2, // ULW_ALPHA
+    ) != 0;
+
+    SelectObject(mem, old);
+    DeleteObject(dib);
+    DeleteDC(mem);
+    ReleaseDC(0, screen);
+    ok
+}
+
 fn register_class(inst: windows::Win32::Foundation::HINSTANCE) {
     use std::sync::Once;
     static ONCE: Once = Once::new();
@@ -148,8 +234,12 @@ impl Overlay {
     pub fn set_frieze(&mut self, on: bool) {
         unsafe {
             SHOW_TILE = on;
-            let _ = InvalidateRect(Some(self.hwnd), None, true);
-            let _ = UpdateWindow(self.hwnd);
+            if on {
+                paint_layered(self.hwnd);
+            } else {
+                let _ = InvalidateRect(Some(self.hwnd), None, true);
+                let _ = UpdateWindow(self.hwnd);
+            }
         }
     }
 
@@ -180,8 +270,9 @@ impl Overlay {
             }
             self.acrylic = acrylic;
             let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
-            let _ = InvalidateRect(Some(self.hwnd), None, true);
-            let _ = UpdateWindow(self.hwnd);
+            if unsafe { SHOW_TILE } {
+                unsafe { paint_layered(self.hwnd) };
+            }
             acrylic
         }
     }
