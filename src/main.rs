@@ -6,13 +6,13 @@
 mod theme;
 
 use std::cell::RefCell;
-use windows::core::{w, PCWSTR};
+use windows::core::w;
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, CreateFontW, CreateSolidBrush, DeleteObject, DrawTextW, EndPaint, FillRect, GetDC,
-    InvalidateRect, ReleaseDC, RoundRect, SelectObject, SetBkMode, SetTextColor, CLEARTYPE_QUALITY,
+    BeginPaint, CreateFontW, CreateSolidBrush, DeleteObject, DrawTextW, EndPaint, FillRect,
+    InvalidateRect, RoundRect, SelectObject, SetBkMode, SetTextColor, CLEARTYPE_QUALITY,
     DEFAULT_CHARSET, DT_CENTER, DT_RIGHT, DT_RTLREADING, DT_SINGLELINE, DT_VCENTER,
-    FONT_CLIP_PRECISION, FONT_OUTPUT_PRECISION, FONT_PITCH_AND_FAMILY, FW_BOLD, FW_NORMAL, HBRUSH,
+    FONT_CLIP_PRECISION, FONT_OUTPUT_PRECISION, FW_BOLD, FW_NORMAL, HBRUSH,
     HDC, HFONT, PAINTSTRUCT, TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -44,34 +44,34 @@ thread_local! {
 fn rgb(v: u32) -> COLORREF { COLORREF(v) }
 
 unsafe fn text(hdc: HDC, s: &str, rc: &mut RECT, size: i32, bold: bool, color: u32, center: bool) {
-    let weight = if bold { FW_BOLD.0 } else { FW_NORMAL.0 };
+    let weight = if bold { FW_BOLD.0 as i32 } else { FW_NORMAL.0 as i32 };
     let font: HFONT = CreateFontW(
         size, 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET,
         FONT_OUTPUT_PRECISION(0), FONT_CLIP_PRECISION(0), CLEARTYPE_QUALITY,
-        FONT_PITCH_AND_FAMILY(0), w!("Segoe UI"),
+        0, w!("Segoe UI"),
     );
-    let old = SelectObject(hdc, font);
+    let old = SelectObject(hdc, font.into());
     SetTextColor(hdc, rgb(color));
     SetBkMode(hdc, TRANSPARENT);
     let mut buf: Vec<u16> = s.encode_utf16().chain(std::iter::once(0)).collect();
     let flags = if center { DT_CENTER } else { DT_RIGHT } | DT_RTLREADING | DT_SINGLELINE | DT_VCENTER;
     DrawTextW(hdc, &mut buf, rc as *mut RECT, flags);
     SelectObject(hdc, old);
-    let _ = DeleteObject(font);
+    let _ = DeleteObject(font.into());
 }
 
 unsafe fn fill(hdc: HDC, r: &RECT, color: u32) {
     let b: HBRUSH = CreateSolidBrush(rgb(color));
     FillRect(hdc, r as *const RECT, b);
-    let _ = DeleteObject(b);
+    let _ = DeleteObject(b.into());
 }
 
 unsafe fn pill(hdc: HDC, r: &RECT, color: u32) {
     let b: HBRUSH = CreateSolidBrush(rgb(color));
-    let old = SelectObject(hdc, b);
+    let old = SelectObject(hdc, b.into());
     let _ = RoundRect(hdc, r.left, r.top, r.right, r.bottom, 18, 18);
     SelectObject(hdc, old);
-    let _ = DeleteObject(b);
+    let _ = DeleteObject(b.into());
 }
 
 /// One row: a label on the right, two choices on the left.
@@ -144,10 +144,9 @@ unsafe fn paint(hwnd: HWND) {
 }
 
 fn apply(hwnd: HWND, which: u8, arg: Option<u32>) {
-    let mut msg = String::new();
-    UI.with(|u| {
+    let outcome: Result<String, String> = UI.with(|u| {
         let mut b = u.borrow_mut();
-        let Some(ui) = b.as_mut() else { return };
+        let Some(ui) = b.as_mut() else { return Ok(String::new()) };
         let res = match which {
             0 => theme::set_app_light(arg == Some(0)),
             1 => theme::set_system_light(arg == Some(0)),
@@ -158,14 +157,21 @@ fn apply(hwnd: HWND, which: u8, arg: Option<u32>) {
         match res {
             Ok(()) => {
                 ui.state = theme::read();
-                msg = "تم التطبيق. الجزيرة بتاخد نفس اللون من غير ما تعمل حاجة.".to_string();
-                if let Err(e) = theme::write_shared(&ui.state) {
-                    msg = e;
+                match theme::write_shared(&ui.state) {
+                    Ok(()) => Ok("تم التطبيق. الجزيرة بتاخد نفس اللون من غير ما تعمل حاجة.".to_string()),
+                    Err(e) => Err(e),
                 }
             }
-            Err(e) => msg = e,
+            Err(e) => Err(e),
         }
-        ui.status = msg;
+    });
+    UI.with(|u| {
+        if let Some(ui) = u.borrow_mut().as_mut() {
+            ui.status = match outcome {
+                Ok(m) => m,
+                Err(e) => e,
+            };
+        }
     });
     unsafe { let _ = InvalidateRect(Some(hwnd), None, true); }
 }
