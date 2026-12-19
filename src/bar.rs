@@ -161,7 +161,7 @@ unsafe fn paint_layered(hwnd: HWND) -> bool {
     let (r0_left, r0_top) = (r.left, r.top);
     // the taskbar's own children, in bar-local coordinates
     CHILD_RECTS = Vec::new();
-    if let Ok(bar) = FindWindowW(w!("Shell_TrayWnd"), None) {
+    if let Ok(bar) = FindWindowW(w!("Shell_TrayWnd"), windows::core::PCWSTR::null()) {
         EnumChildWindows(bar.0 as isize, Some(enum_child), 0);
     }
     let kids: Vec<(i32, i32, i32, i32)> = CHILD_RECTS.iter().map(|&(l, t, r, b)| (l - r0_left, t - r0_top, r - r0_left, b - r0_top)).collect();
