@@ -189,14 +189,18 @@ unsafe fn paint_layered(hwnd: HWND) -> bool {
     let (line_rows, slots) = tile_shape();
     // a column is clear when no button is over it
     let clear_col: Vec<bool> = if path == 3 {
-        // nothing to ask Windows: the ornament keeps to the middle stretch
-        (0..w).map(|x| x >= RESERVE_LEFT && x < w - RESERVE_RIGHT).collect()
+        // Windows told us nothing about its buttons, so a glyph could land under one: the gold rule
+        // is drawn and the glyphs are left out. Nothing under a button, on any taskbar layout.
+        vec![true; w as usize]
     } else {
         (0..w).map(|x| !kids.iter().any(|&(l, _, r, _)| x >= l && x < r)).collect()
     };
     // a glyph slot is painted whole or not at all
     let mut slot_ok = vec![false; w as usize];
     let mut x0 = 0;
+    if path == 3 {
+        x0 = w; // no slots: see clear_col above
+    }
     while x0 < w {
         for &(sx, ex) in slots {
             let (a0, a1) = (x0 + sx, x0 + ex);
