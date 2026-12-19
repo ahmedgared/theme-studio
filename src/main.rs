@@ -11,8 +11,9 @@ use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, REC
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, CreateFontW, CreateSolidBrush, DeleteObject, DrawTextW, EndPaint, FillRect, GetDC,
     InvalidateRect, ReleaseDC, RoundRect, SelectObject, SetBkMode, SetTextColor, CLEARTYPE_QUALITY,
-    DEFAULT_CHARSET, DT_CENTER, DT_RIGHT, DT_RTLREADING, DT_SINGLELINE, DT_VCENTER, FW_BOLD,
-    FW_NORMAL, HBRUSH, HDC, HFONT, PAINTSTRUCT, TRANSPARENT,
+    DEFAULT_CHARSET, DT_CENTER, DT_RIGHT, DT_RTLREADING, DT_SINGLELINE, DT_VCENTER,
+    FONT_CLIP_PRECISION, FONT_OUTPUT_PRECISION, FONT_PITCH_AND_FAMILY, FW_BOLD, FW_NORMAL, HBRUSH,
+    HDC, HFONT, PAINTSTRUCT, TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -43,20 +44,25 @@ thread_local! {
 fn rgb(v: u32) -> COLORREF { COLORREF(v) }
 
 unsafe fn text(hdc: HDC, s: &str, rc: &mut RECT, size: i32, bold: bool, color: u32, center: bool) {
-    let font: HFONT = CreateFontW(size, 0, 0, 0, if bold { FW_BOLD.0 as i32 } else { FW_NORMAL.0 as i32 }, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, w!("Segoe UI"));
+    let weight = if bold { FW_BOLD.0 } else { FW_NORMAL.0 };
+    let font: HFONT = CreateFontW(
+        size, 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET,
+        FONT_OUTPUT_PRECISION(0), FONT_CLIP_PRECISION(0), CLEARTYPE_QUALITY,
+        FONT_PITCH_AND_FAMILY(0), w!("Segoe UI"),
+    );
     let old = SelectObject(hdc, font);
     SetTextColor(hdc, rgb(color));
     SetBkMode(hdc, TRANSPARENT);
     let mut buf: Vec<u16> = s.encode_utf16().chain(std::iter::once(0)).collect();
     let flags = if center { DT_CENTER } else { DT_RIGHT } | DT_RTLREADING | DT_SINGLELINE | DT_VCENTER;
-    DrawTextW(hdc, &mut buf, rc, flags);
+    DrawTextW(hdc, &mut buf, rc as *mut RECT, flags);
     SelectObject(hdc, old);
     let _ = DeleteObject(font);
 }
 
 unsafe fn fill(hdc: HDC, r: &RECT, color: u32) {
     let b: HBRUSH = CreateSolidBrush(rgb(color));
-    FillRect(hdc, r, b);
+    FillRect(hdc, r as *const RECT, b);
     let _ = DeleteObject(b);
 }
 
@@ -197,7 +203,8 @@ fn main() {
     UI.with(|u| *u.borrow_mut() = Some(Ui { state: st, status: "جاهز. أي تغيير هنا بيطبّق على ويندوز وعلى الجزيرة.".into() }));
 
     unsafe {
-        let inst: HINSTANCE = GetModuleHandleW(None).unwrap().into();
+        let module = GetModuleHandleW(None).unwrap();
+        let inst = HINSTANCE(module.0);
         let cls = WNDCLASSW {
             style: CS_HREDRAW | CS_VREDRAW,
             lpfnWndProc: Some(wndproc),

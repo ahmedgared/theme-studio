@@ -1,20 +1,20 @@
 // Windows theme control: light/dark for apps and for system, transparency, accent colour.
 // Every write goes to the current user's own keys, and writing the other value back undoes it,
 // so nothing here can leave the machine in a state the app cannot restore.
-use windows::core::{w, PCWSTR};
+use windows::core::{w, HSTRING};
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::System::Registry::{
-    RegCloseKey, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ,
-    KEY_SET_VALUE, REG_DWORD,
+    RegCloseKey, RegGetValueW, RegOpenKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ,
+    KEY_SET_VALUE, REG_DWORD, RRF_RT_REG_DWORD,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     SendMessageTimeoutW, HWND_BROADCAST, SMTO_ABORTIFHUNG, WM_SETTINGCHANGE,
 };
 
-const PERSONALIZE: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
-const DWM: PCWSTR = w!("Software\\Microsoft\\Windows\\DWM");
+const PERSONALIZE: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
+const DWM: &str = r"Software\Microsoft\Windows\CurrentVersion\DWM";
 
-fn open(path: PCWSTR, write: bool) -> Option<HKEY> {
+fn open(path: &HSTRING, write: bool) -> Option<HKEY> {
     unsafe {
         let mut h = HKEY::default();
         let access = if write { KEY_READ | KEY_SET_VALUE } else { KEY_READ };
@@ -23,22 +23,30 @@ fn open(path: PCWSTR, write: bool) -> Option<HKEY> {
     }
 }
 
-fn get_dword(path: PCWSTR, name: PCWSTR) -> Option<u32> {
+fn get_dword(path: &str, name: &str) -> Option<u32> {
+    let mut v = 0u32;
+    let mut size = 4u32;
     unsafe {
-        let h = open(path, false)?;
-        let mut v: u32 = 0;
-        let mut len: u32 = 4;
-        let mut ty = REG_DWORD;
-        let rc = RegQueryValueExW(h, name, None, Some(&mut ty), Some(&mut v as *mut u32 as *mut u8), Some(&mut len));
-        let _ = RegCloseKey(h);
-        if rc.is_ok() && len == 4 { Some(v) } else { None }
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            &HSTRING::from(path),
+            &HSTRING::from(name),
+            RRF_RT_REG_DWORD,
+            None,
+            Some(&mut v as *mut u32 as *mut _),
+            Some(&mut size),
+        )
     }
+    .ok()
+    .ok()?;
+    Some(v)
 }
 
-fn set_dword(path: PCWSTR, name: PCWSTR, value: u32) -> bool {
+fn set_dword(path: &str, name: &str, value: u32) -> bool {
     unsafe {
-        let Some(h) = open(path, true) else { return false };
-        let rc = RegSetValueExW(h, name, Some(0), REG_DWORD, Some(&value.to_le_bytes()), 4);
+        let Some(h) = open(&HSTRING::from(path), true) else { return false };
+        let bytes = value.to_le_bytes();
+        let rc = RegSetValueExW(h, &HSTRING::from(name), None, REG_DWORD, Some(&bytes));
         let _ = RegCloseKey(h);
         rc.is_ok()
     }
@@ -69,10 +77,10 @@ pub struct State {
 
 fn accent_rgb() -> u32 {
     // ColorizationColor is ARGB; AccentColor is ABGR. Either one names the same colour.
-    if let Some(v) = get_dword(DWM, w!("ColorizationColor")) {
+    if let Some(v) = get_dword(DWM, "ColorizationColor") {
         return v & 0x00FF_FFFF;
     }
-    if let Some(v) = get_dword(DWM, w!("AccentColor")) {
+    if let Some(v) = get_dword(DWM, "AccentColor") {
         let (b, g, r) = (v & 0xFF, (v >> 8) & 0xFF, (v >> 16) & 0xFF);
         return (r << 16) | (g << 8) | b;
     }
@@ -81,15 +89,15 @@ fn accent_rgb() -> u32 {
 
 pub fn read() -> State {
     State {
-        app_light: get_dword(PERSONALIZE, w!("AppsUseLightTheme")).unwrap_or(1) != 0,
-        system_light: get_dword(PERSONALIZE, w!("SystemUsesLightTheme")).unwrap_or(0) != 0,
-        transparency: get_dword(PERSONALIZE, w!("EnableTransparency")).unwrap_or(1) != 0,
+        app_light: get_dword(PERSONALIZE, "AppsUseLightTheme").unwrap_or(1) != 0,
+        system_light: get_dword(PERSONALIZE, "SystemUsesLightTheme").unwrap_or(0) != 0,
+        transparency: get_dword(PERSONALIZE, "EnableTransparency").unwrap_or(1) != 0,
         accent: accent_rgb(),
     }
 }
 
 pub fn set_app_light(light: bool) -> Result<(), String> {
-    if set_dword(PERSONALIZE, w!("AppsUseLightTheme"), light as u32) {
+    if set_dword(PERSONALIZE, "AppsUseLightTheme", light as u32) {
         broadcast();
         Ok(())
     } else {
@@ -98,7 +106,7 @@ pub fn set_app_light(light: bool) -> Result<(), String> {
 }
 
 pub fn set_system_light(light: bool) -> Result<(), String> {
-    if set_dword(PERSONALIZE, w!("SystemUsesLightTheme"), light as u32) {
+    if set_dword(PERSONALIZE, "SystemUsesLightTheme", light as u32) {
         broadcast();
         Ok(())
     } else {
@@ -107,7 +115,7 @@ pub fn set_system_light(light: bool) -> Result<(), String> {
 }
 
 pub fn set_transparency(on: bool) -> Result<(), String> {
-    if set_dword(PERSONALIZE, w!("EnableTransparency"), on as u32) {
+    if set_dword(PERSONALIZE, "EnableTransparency", on as u32) {
         broadcast();
         Ok(())
     } else {
@@ -118,8 +126,8 @@ pub fn set_transparency(on: bool) -> Result<(), String> {
 pub fn set_accent(rgb: u32) -> Result<(), String> {
     let colorization = 0xFF00_0000 | (rgb & 0x00FF_FFFF);
     let abgr = 0xFF00_0000 | ((rgb & 0xFF) << 16) | (rgb & 0x00FF_00) | ((rgb >> 16) & 0xFF);
-    let a = set_dword(DWM, w!("ColorizationColor"), colorization);
-    let b = set_dword(DWM, w!("AccentColor"), abgr);
+    let a = set_dword(DWM, "ColorizationColor", colorization);
+    let b = set_dword(DWM, "AccentColor", abgr);
     if a || b {
         broadcast();
         Ok(())
