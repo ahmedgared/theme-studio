@@ -6,14 +6,14 @@ use std::ffi::c_void;
 use windows::core::{w, HSTRING};
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, CreateRoundRectRgn, EndPaint, SetWindowRgn, StretchDIBits, BITMAPINFO,
-    BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, SRCCOPY,
+    BeginPaint, CreateRoundRectRgn, EndPaint, InvalidateRect, SetWindowRgn, StretchDIBits,
+    UpdateWindow, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, SRCCOPY,
 };
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, FindWindowW, GetWindowRect, InvalidateRect,
-    IsWindow, IsWindowVisible, RegisterClassW, SetWindowPos, ShowWindow, UpdateWindow, HWND_TOPMOST,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, FindWindowW, GetWindowRect,
+    IsWindow, IsWindowVisible, RegisterClassW, SetWindowPos, ShowWindow, HWND_TOPMOST,
     SWP_NOACTIVATE, SW_HIDE, SW_SHOWNOACTIVATE, WINDOW_EX_STYLE, WM_ERASEBKGND, WM_PAINT, WNDCLASSW,
     WS_POPUP,
 };
