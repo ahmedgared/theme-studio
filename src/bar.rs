@@ -87,8 +87,67 @@ extern "system" {
 const GROUND_A: u32 = 0x58;   // the dark ground stays see-through so the clock reads
 const GLYPH_A: u32 = 0xEE;
 const LINE_A: u32 = 0xFF;
-const RESERVE_LEFT: i32 = 210;   // Start / task view
-const RESERVE_RIGHT: i32 = 170;  // clock and tray
+// (0.4.0) nothing is painted under a button: the taskbar's own children (icon buttons, the clock
+// block, Start) are enumerated and their rects are left clear, so a glyph is either whole or absent.
+const CHILD_MARGIN: i32 = 5;
+
+#[link(name = "user32")]
+extern "system" {
+    fn EnumChildWindows(parent: isize, cb: Option<unsafe extern "system" fn(isize, isize) -> i32>, lp: isize) -> i32;
+}
+
+static mut CHILD_RECTS: Vec<(i32, i32, i32, i32)> = Vec::new();
+
+unsafe extern "system" fn enum_child(h: isize, _lp: isize) -> i32 {
+    let hwnd = HWND(h as *mut c_void);
+    if IsWindowVisible(hwnd).0 != 0 {
+        let mut r = RECT::default();
+        if GetWindowRect(hwnd, &mut r).is_ok() && r.right > r.left && r.bottom > r.top {
+            CHILD_RECTS.push((r.left - CHILD_MARGIN, r.top - CHILD_MARGIN, r.right + CHILD_MARGIN, r.bottom + CHILD_MARGIN));
+        }
+    }
+    1
+}
+
+/// Rows of the tile that are the gold rule (bright all the way across) and the glyph slots
+/// (runs of columns that carry a glyph), worked out once from the tile itself.
+fn tile_shape() -> &'static (Vec<i32>, Vec<(i32, i32)>) {
+    use std::sync::OnceLock;
+    static SHAPE: OnceLock<(Vec<i32>, Vec<(i32, i32)>)> = OnceLock::new();
+    SHAPE.get_or_init(|| {
+        let bright = |x: i32, y: i32| {
+            let i = ((y * TILE_W + x) * 4) as usize;
+            TILE[i + 2] > 110 && TILE[i + 1] > 80
+        };
+        let mut lines = Vec::new();
+        let mut glyph_rows = Vec::new();
+        for y in 0..TILE_H {
+            let n = (0..TILE_W).filter(|&x| bright(x, y)).count() as i32;
+            if n * 100 / TILE_W >= 80 {
+                lines.push(y);
+            } else {
+                glyph_rows.push(y);
+            }
+        }
+        let col_bright = |x: i32| glyph_rows.iter().any(|&y| bright(x, y));
+        let mut slots = Vec::new();
+        let mut start = -1;
+        for x in 0..TILE_W {
+            let b = col_bright(x);
+            if b && start < 0 {
+                start = x;
+            }
+            if !b && start >= 0 {
+                slots.push((start, x));
+                start = -1;
+            }
+        }
+        if start >= 0 {
+            slots.push((start, TILE_W));
+        }
+        (lines, slots)
+    })
+}
 
 unsafe fn paint_layered(hwnd: HWND) -> bool {
     let mut r = RECT::default();
@@ -99,16 +158,45 @@ unsafe fn paint_layered(hwnd: HWND) -> bool {
     if w <= 0 || h <= 0 {
         return false;
     }
+    let (r0_left, r0_top) = (r.left, r.top);
+    // the taskbar's own children, in bar-local coordinates
+    CHILD_RECTS = Vec::new();
+    if let Ok(bar) = FindWindowW(w!("Shell_TrayWnd"), None) {
+        EnumChildWindows(bar.0 as isize, Some(enum_child), 0);
+    }
+    let kids: Vec<(i32, i32, i32, i32)> = CHILD_RECTS.iter().map(|&(l, t, r, b)| (l - r0_left, t - r0_top, r - r0_left, b - r0_top)).collect();
+    let (line_rows, slots) = tile_shape();
+    // a column is clear when no button is over it
+    let clear_col: Vec<bool> = (0..w).map(|x| !kids.iter().any(|&(l, _, r, _)| x >= l && x < r)).collect();
+    // a glyph slot is painted whole or not at all
+    let mut slot_ok = vec![false; w as usize];
+    let mut x0 = 0;
+    while x0 < w {
+        for &(sx, ex) in slots {
+            let (a0, a1) = (x0 + sx, x0 + ex);
+            if a1 > w {
+                continue;
+            }
+            if (a0..a1).all(|x| clear_col[x as usize]) {
+                for x in a0..a1 {
+                    slot_ok[x as usize] = true;
+                }
+            }
+        }
+        x0 += TILE_W;
+    }
     let mut buf: Vec<u32> = vec![0; (w * h) as usize];
     for y in 0..h {
         let ty = (y * TILE_H / h).clamp(0, TILE_H - 1);
+        let on_line_row = line_rows.contains(&ty);
         for x in 0..w {
             let tx = x % TILE_W;
             let i = ((ty * TILE_W + tx) * 4) as usize;
             let (b, g, rr) = (TILE[i] as u32, TILE[i + 1] as u32, TILE[i + 2] as u32);
-            let reserved = x < RESERVE_LEFT || x >= w - RESERVE_RIGHT;
-            let glyph = !reserved && rr > 110 && g > 80;
-            let line = glyph && rr > 190 && g > 150;
+            let bright = rr > 110 && g > 80;
+            let clear = clear_col[x as usize];
+            let glyph = bright && clear && (if on_line_row { true } else { slot_ok[x as usize] });
+            let line = glyph && on_line_row;
             let a = if line { LINE_A } else if glyph { GLYPH_A } else { GROUND_A };
             let pm = |c: u32| ((c * a / 255) & 0xFF) << 16 | ((g * a / 255) & 0xFF) << 8 | ((b * a / 255) & 0xFF);
             // BGRA, premultiplied, AC_SRC_ALPHA
